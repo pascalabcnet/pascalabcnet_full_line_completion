@@ -37,10 +37,18 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
+      # Localization.csproj в сабмодуле генерирует DefaultLang.resources целью
+      # MakeLangResFile, но её Inputs — Windows-путь с обратными слешами, и на
+      # Linux/macOS цель молча пропускается → CS1566. Скрипт повторяет
+      # LanguageResMaker.exe и даёт тот же файл (проверено побайтно).
+      - name: Generate DefaultLang.resources
+        run: dotnet run scripts/generate-lang-resources.cs
+
       - name: Run tests
         run: >-
           dotnet test tests/FullLineCompletion.Tests/FullLineCompletion.Tests.csproj
           -c Release
+          -m:1
           -p:PABCNET_LEGACY_ONLY=false
           --logger "trx;LogFileName=test-results.trx"
           --results-directory artifacts/test-results
