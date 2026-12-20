@@ -17,6 +17,17 @@ LLM-плагин full-line completion для LSP-сервера PascalABC.NET
 
     dotnet build src/FullLineCompletionLspPlugin/FullLineCompletionLspPlugin.csproj
 
+## Тесты
+
+Тесты (xUnit) лежат в `tests/FullLineCompletion.Tests` и не требуют сети,
+LLM и установленного рантайма: llama-server подменяется локальной
+HTTP-заглушкой (`/v1/completions`, `/tokenize`, `/detokenize`).
+
+    dotnet test tests/FullLineCompletion.Tests/FullLineCompletion.Tests.csproj -c Release -p:PABCNET_LEGACY_ONLY=false
+
+То же самое запускается в GitHub Actions (`.github/workflows/tests.yml`) на
+ubuntu-latest, windows-latest и macos-latest при push и pull request.
+
 ## Установка LLM-рантайма (llama.cpp + модель)
 
 `src/FullLineCompletionSetup` — консольный инструмент (.NET 10, без внешних

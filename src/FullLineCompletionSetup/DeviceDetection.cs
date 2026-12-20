@@ -97,7 +97,7 @@ public static class DeviceDetection
             : Array.Empty<DetectedDevice>();
     }
 
-    private static DetectedDevice Classify(string name)
+    internal static DetectedDevice Classify(string name)
     {
         var lower = name.ToLowerInvariant();
         if (lower.Contains("geforce") || lower.Contains("quadro") || lower.Contains("rtx") ||

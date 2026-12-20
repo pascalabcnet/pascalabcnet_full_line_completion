@@ -18,7 +18,7 @@ public sealed class LlamaRelease
     public string Tag { get; }
     public IReadOnlyList<string> Assets { get; }
 
-    private LlamaRelease(string tag, IReadOnlyList<string> assets)
+    internal LlamaRelease(string tag, IReadOnlyList<string> assets)
     {
         Tag = tag;
         Assets = assets;

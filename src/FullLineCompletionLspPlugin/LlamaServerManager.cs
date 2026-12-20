@@ -402,7 +402,7 @@ namespace FullLineCompletionLspPlugin
         /// свободный. -ngl 99 и --flash-attn на CPU-сборках игнорируются или
         /// отключаются сами — команда работает на любом устройстве.
         /// </summary>
-        private static string[] BuildServerArguments(SetupConfig config, int port)
+        internal static string[] BuildServerArguments(SetupConfig config, int port)
         {
             if (string.IsNullOrEmpty(config.ModelPath))
                 return ApplyPort(config.ServerArgs ?? Array.Empty<string>(), port);
@@ -422,7 +422,7 @@ namespace FullLineCompletionLspPlugin
         }
 
         /// <summary>Подменяет --port в аргументах из конфига на свободный порт.</summary>
-        private static string[] ApplyPort(IReadOnlyList<string> serverArgs, int port)
+        internal static string[] ApplyPort(IReadOnlyList<string> serverArgs, int port)
         {
             var arguments = serverArgs.ToList();
             var portIndex = arguments.FindIndex(argument => argument == "--port");
@@ -436,7 +436,7 @@ namespace FullLineCompletionLspPlugin
             return arguments.ToArray();
         }
 
-        private static string Quote(string argument) =>
+        internal static string Quote(string argument) =>
             argument.Any(char.IsWhiteSpace) ? $"\"{argument}\"" : argument;
 
         // Полный вывод llama-server — только по PABC_LLM_LOG=1: по умолчанию он
@@ -476,7 +476,7 @@ namespace FullLineCompletionLspPlugin
             public string? ServerPath { get; set; }
         }
 
-        private sealed class SetupConfig
+        internal sealed class SetupConfig
         {
             public string InstallDir { get; set; } = string.Empty;
             public string ServerPath { get; set; } = string.Empty;

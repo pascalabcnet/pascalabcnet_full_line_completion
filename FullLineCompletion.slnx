@@ -3,4 +3,7 @@
     <Project Path="src/FullLineCompletionLspPlugin/FullLineCompletionLspPlugin.csproj" />
     <Project Path="src/FullLineCompletionSetup/FullLineCompletionSetup.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FullLineCompletion.Tests/FullLineCompletion.Tests.csproj" />
+  </Folder>
 </Solution>
