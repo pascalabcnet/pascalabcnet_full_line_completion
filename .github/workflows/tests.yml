@@ -21,6 +21,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
+      # В сабмодуле pascalabcnet есть пути длиннее 260 символов — без этого
+      # checkout на Windows падает с "Filename too long".
+      - name: Enable long file paths for Git
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
