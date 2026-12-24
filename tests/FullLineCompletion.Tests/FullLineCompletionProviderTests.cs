@@ -8,9 +8,14 @@ using Xunit;
 
 namespace FullLineCompletion.Tests;
 
-public class FullLineCompletionProviderTests
+public class FullLineCompletionProviderTests : IDisposable
 {
     private const string CompletionBody = "{\"choices\":[{\"text\":\"  y := x + 1;\",\"finish_reason\":\"stop\"}]}";
+
+    private readonly RegisteredLanguageScope language = new(
+        new FakeLanguage(".pas", new[] { "begin", "end" }));
+
+    public void Dispose() => language.Dispose();
 
     private static CodeCompletionContext ContextAt(string fullText, int caretOffset) =>
         new("test.pas", fullText, caretOffset, 0, caretOffset);
@@ -97,6 +102,23 @@ public class FullLineCompletionProviderTests
         var provider = new FullLineCompletionProvider(manager);
 
         var result = await provider.GetCompletionAsync(ContextAt("ab", 1), CancellationToken.None);
+
+        Assert.Equal(string.Empty, result);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_ReturnsEmpty_WhenProgramContainsOnlyKeywords()
+    {
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(DefaultHandler);
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "begin\n";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + "end.", prefix.Length), CancellationToken.None);
 
         Assert.Equal(string.Empty, result);
         Assert.Empty(server.Requests);

@@ -64,6 +64,7 @@ namespace FullLineCompletionLspPlugin
                 var promptData = await promptBuilder!.BuildPromptAsync(
                     context.Prefix,
                     context.Suffix,
+                    context.FileName,
                     cancellationToken);
 
                 if (promptData == null)

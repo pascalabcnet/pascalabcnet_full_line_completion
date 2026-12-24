@@ -1,9 +1,7 @@
 using System.Text;
 
-using System;
-using System.Net.Http;
-using System.Threading;
-using System.Threading.Tasks;
+using Languages.Facade;
+using PascalABCCompiler.Contracts.Languages;
 
 namespace FullLineCompletionLspPlugin
 {
@@ -39,15 +37,19 @@ namespace FullLineCompletionLspPlugin
             this.tokenizerClient = new TokenizerClient(client, baseUrl);
         }
 
-        public async Task<PromptData?> BuildPromptAsync(string prefixText, string suffixText, CancellationToken cancellationToken)
+        public async Task<PromptData?> BuildPromptAsync(
+            string prefixText, string suffixText, string? fileName, CancellationToken cancellationToken)
         {
             // Чистим лишние пробельные символы
             string prefix = CleanLines(prefixText.TrimStart(), preserveLastLine: true);
             string suffix = CleanLines(suffixText.TrimEnd(), preserveFirstLine: true);
 
             // Комментарии в нашем случае можно оставить
-            // Проверку на присутсвие только каркасных слов можно пока опустить,
-            // хотя для нормализации со случаем коротких программ с ## можно добавить
+
+            // если в программе только каркасные слова (ключевые слова языка) и пунктуация,
+            // подсказывать нечего — запрос к модели не отправляем
+            if (IsSkeletonOnly(prefix + suffix, fileName))
+                return null;
 
             // если меньше, чем минимальный размер, считаем, что подсказывать пока рано
             if (prefix.Length + suffix.Length < MIN_CLEANED_SIZE)
@@ -57,6 +59,53 @@ namespace FullLineCompletionLspPlugin
             var (cutPrefix, cutSuffix) = await TrimToBudgetAsync(prefix, suffix, cancellationToken);
 
             return new PromptData(cutPrefix, cutSuffix);
+        }
+
+        /// <summary>
+        /// Проверяет, состоит ли код только из ключевых слов языка и пунктуации.
+        /// Язык определяется по расширению файла, ключевые слова берутся
+        /// из его <see cref="ILanguageInformation"/>.
+        /// </summary>
+        private static bool IsSkeletonOnly(string code, string? fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                return false;
+
+            var languageInfo = LanguageProvider.Instance.SelectLanguageByExtension(fileName).LanguageInformation;
+            ISet<string> keywords = languageInfo.KeywordsStorage.Keywords;
+
+            int i = 0;
+            int len = code.Length;
+            while (i < len)
+            {
+                char c = code[i];
+
+                if (char.IsWhiteSpace(c))
+                {
+                    i++;
+                    continue;
+                }
+
+                if (char.IsLetter(c) || c == '_')
+                {
+                    int start = i;
+                    i++;
+                    while (i < len && (char.IsLetterOrDigit(code[i]) || code[i] == '_'))
+                        i++;
+                    if (!keywords.Contains(code.Substring(start, i - start)))
+                        return false;
+                    continue;
+                }
+
+                // Числа и строковые литералы считаем уже содержимым программы
+                if (char.IsDigit(c) || c == '\'' || c == '"')
+                    return false;
+
+                // Пунктуация и операторы
+                i++;
+            }
+
+            return true;
         }
 
         /// <summary>

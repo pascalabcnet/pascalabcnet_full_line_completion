@@ -23,5 +23,10 @@
       <SetTargetFramework>TargetFramework=net10.0</SetTargetFramework>
       <AdditionalProperties>PABCNET_LEGACY_ONLY=false</AdditionalProperties>
     </ProjectReference>
+    <ProjectReference Include="..\..\pascalabcnet\LanguageIntegrator\LanguageIntegrator.csproj">
+      <Private>false</Private>
+      <SetTargetFramework>TargetFramework=net10.0</SetTargetFramework>
+      <AdditionalProperties>PABCNET_LEGACY_ONLY=false</AdditionalProperties>
+    </ProjectReference>
   </ItemGroup>
 </Project>
