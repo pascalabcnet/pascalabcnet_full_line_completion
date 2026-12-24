@@ -1,6 +1,7 @@
 using System.Text;
 
 using Languages.Facade;
+using PascalABCCompiler.Contracts.CodeCompletion;
 using PascalABCCompiler.Contracts.Languages;
 
 namespace FullLineCompletionLspPlugin
@@ -38,21 +39,25 @@ namespace FullLineCompletionLspPlugin
         }
 
         public async Task<PromptData?> BuildPromptAsync(
-            string prefixText, string suffixText, string? fileName, CancellationToken cancellationToken)
+            string fullText, int caretOffset, string? fileName, CancellationToken cancellationToken)
         {
-            // Чистим лишние пробельные символы
-            string prefix = CleanLines(prefixText.TrimStart(), preserveLastLine: true);
-            string suffix = CleanLines(suffixText.TrimEnd(), preserveFirstLine: true);
+            ILanguage language = LanguageProvider.Instance.SelectLanguageByExtension(fileName);
 
-            // Комментарии в нашем случае можно оставить
-
-            // если в программе только каркасные слова (ключевые слова языка) и пунктуация,
-            // подсказывать нечего — запрос к модели не отправляем
-            if (IsSkeletonOnly(prefix + suffix, fileName))
+            // внутри комментария или строкового литерала не подсказываем
+            if (IsInsideCommentOrString(fullText, caretOffset, language))
                 return null;
+
+            // Чистим лишние пробельные символы
+            string prefix = CleanLines(fullText.AsSpan(0, caretOffset).TrimStart(), preserveLastLine: true);
+            string suffix = CleanLines(fullText.AsSpan(caretOffset).TrimEnd(), preserveFirstLine: true);
 
             // если меньше, чем минимальный размер, считаем, что подсказывать пока рано
             if (prefix.Length + suffix.Length < MIN_CLEANED_SIZE)
+                return null;
+
+            // если в программе только каркасные слова (ключевые слова языка) и пунктуация,
+            // подсказывать нечего — запрос к модели не отправляем
+            if (IsSkeletonOnly(fullText, language))
                 return null;
 
             // Обрезка кода по лимиту токенов
@@ -61,38 +66,60 @@ namespace FullLineCompletionLspPlugin
             return new PromptData(cutPrefix, cutSuffix);
         }
 
-        /// <summary>
-        /// Проверяет, состоит ли код только из ключевых слов языка и пунктуации.
-        /// Язык определяется по расширению файла, ключевые слова берутся
-        /// из его <see cref="ILanguageInformation"/>.
-        /// </summary>
-        private static bool IsSkeletonOnly(string code, string? fileName)
+        private static bool IsInsideCommentOrString(string fullText, int caretOffset, ILanguage language)
         {
-            if (string.IsNullOrWhiteSpace(fileName))
-                return false;
+            LexicalContent content = language.LanguageIntellisenseSupport
+                .GetLexicalContent(fullText, caretOffset);
+            return content == LexicalContent.LineComment
+                || content == LexicalContent.BlockComment
+                || content == LexicalContent.StringLiteral;
+        }
 
-            var languageInfo = LanguageProvider.Instance.SelectLanguageByExtension(fileName).LanguageInformation;
-            ISet<string> keywords = languageInfo.KeywordsStorage.Keywords;
+        private delegate bool KeywordPredicate(ReadOnlySpan<char> word);
 
+        /// <summary>
+        /// Проверяет, состоит ли программа только из ключевых слов языка и пунктуации.
+        /// Ключевые слова берутся из <see cref="ILanguageInformation"/>.
+        /// </summary>
+        private static bool IsSkeletonOnly(string text, ILanguage language)
+        {
+            ISet<string> keywords = language.LanguageInformation.KeywordsStorage.Keywords;
+
+            if (keywords is HashSet<string> keywordSet)
+            {
+                var lookup = keywordSet.GetAlternateLookup<ReadOnlySpan<char>>();
+                return IsSkeletonOnly(text.AsSpan(), word => lookup.Contains(word));
+            }
+
+            return IsSkeletonOnly(text.AsSpan(), word => keywords.Contains(word.ToString()));
+        }
+
+        private static bool IsSkeletonOnly(ReadOnlySpan<char> text, KeywordPredicate isKeyword)
+        {
+            int len = text.Length;
+
+            // Проходим по всему тексту программы
             int i = 0;
-            int len = code.Length;
             while (i < len)
             {
-                char c = code[i];
+                char c = text[i];
 
+                // Пробелы пропускаем
                 if (char.IsWhiteSpace(c))
                 {
                     i++;
                     continue;
                 }
 
+                // Слово (идентификатор или ключевое слово): если оно не ключевое —
+                // программа уже не каркасная
                 if (char.IsLetter(c) || c == '_')
                 {
                     int start = i;
                     i++;
-                    while (i < len && (char.IsLetterOrDigit(code[i]) || code[i] == '_'))
+                    while (i < len && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
                         i++;
-                    if (!keywords.Contains(code.Substring(start, i - start)))
+                    if (!isKeyword(text.Slice(start, i - start)))
                         return false;
                     continue;
                 }
@@ -167,7 +194,7 @@ namespace FullLineCompletionLspPlugin
             return dst;
         }
 
-        private string CleanLines(string code, bool preserveFirstLine = false, bool preserveLastLine = false)
+        private string CleanLines(ReadOnlySpan<char> code, bool preserveFirstLine = false, bool preserveLastLine = false)
         {
             var sb = new StringBuilder(code.Length);
             int lineStart = 0;
@@ -191,14 +218,12 @@ namespace FullLineCompletionLspPlugin
 
                 if (preserve)
                 {
-                    string preservedLine;
+                    int preservedLength = i - lineStart;
                     if (i != 0 && code[i - 1] == '\r')
-                        preservedLine = code.Substring(lineStart, i - lineStart - 1);
-                    else
-                        preservedLine = code.Substring(lineStart, i - lineStart);
+                        preservedLength--;
                     // Сохраняем строку как есть: без обрезки пробелов
                     if (!first) sb.Append('\n');
-                    sb.Append(preservedLine);
+                    sb.Append(code.Slice(lineStart, preservedLength));
                     first = false;
                 }
                 else
@@ -211,7 +236,7 @@ namespace FullLineCompletionLspPlugin
                     if (end > lineStart)
                     {
                         if (!first) sb.Append('\n');
-                        sb.Append(code, lineStart, end - lineStart);
+                        sb.Append(code.Slice(lineStart, end - lineStart));
                         first = false;
                     }
                 }

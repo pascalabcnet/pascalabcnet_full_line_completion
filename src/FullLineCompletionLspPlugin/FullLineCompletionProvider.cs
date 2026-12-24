@@ -62,8 +62,8 @@ namespace FullLineCompletionLspPlugin
 
                 // Формируем чистый FIM-промпт
                 var promptData = await promptBuilder!.BuildPromptAsync(
-                    context.Prefix,
-                    context.Suffix,
+                    context.FullText,
+                    context.CaretOffset,
                     context.FileName,
                     cancellationToken);
 

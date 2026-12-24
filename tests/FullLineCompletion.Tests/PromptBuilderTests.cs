@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using FullLineCompletionLspPlugin;
 using FullLineCompletion.Tests.TestSupport;
+using PascalABCCompiler.Contracts.CodeCompletion;
 using Xunit;
 
 namespace FullLineCompletion.Tests;
@@ -24,6 +25,12 @@ public class PromptBuilderTests : IDisposable
         return new PromptBuilder(client, "http://stub");
     }
 
+    private static Task<PromptData?> BuildAsync(
+        PromptBuilder builder, string prefix, string suffix, string? fileName, CancellationToken cancellationToken)
+    {
+        return builder.BuildPromptAsync(prefix + suffix, prefix.Length, fileName, cancellationToken);
+    }
+
     [Fact]
     public void PromptData_ToString_WrapsPartsInFimMarkers()
     {
@@ -39,7 +46,7 @@ public class PromptBuilderTests : IDisposable
         using var _ = client;
 
         // 5 + 4 = 9 символов < MIN_CLEANED_SIZE (10); текст не каркасный
-        Assert.Null(await builder.BuildPromptAsync("x := ", "1;", "test.pas", CancellationToken.None));
+        Assert.Null(await BuildAsync(builder, "x := ", "1;", "test.pas", CancellationToken.None));
         Assert.Empty(handler.Requests);
     }
 
@@ -51,7 +58,7 @@ public class PromptBuilderTests : IDisposable
         using var _ = client;
 
         // 5 + 5 = 10 символов == MIN_CLEANED_SIZE, есть идентификатор x
-        var result = await builder.BuildPromptAsync("begin", "x:=1;", "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, "begin", "x:=1;", "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal("begin", result!.Prefix);
@@ -65,7 +72,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        Assert.Null(await builder.BuildPromptAsync("   \n\n ", "\n  \n", "test.pas", CancellationToken.None));
+        Assert.Null(await BuildAsync(builder, "   \n\n ", "\n  \n", "test.pas", CancellationToken.None));
     }
 
     [Fact]
@@ -76,7 +83,7 @@ public class PromptBuilderTests : IDisposable
         using var _ = client;
 
         // ровно MIN_CLEANED_SIZE символов, но только ключевые слова и пунктуация
-        var result = await builder.BuildPromptAsync("begin\n", "end.", "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, "begin\n", "end.", "test.pas", CancellationToken.None);
 
         Assert.Null(result);
         Assert.Empty(handler.Requests);
@@ -89,7 +96,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync("BEGIN\n", "END.", "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, "BEGIN\n", "END.", "test.pas", CancellationToken.None);
 
         Assert.Null(result);
     }
@@ -101,7 +108,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync(
+        var result = await BuildAsync(builder, 
             "begin\n// комментарий\n{ блок }\n(* ещё блок *)\n",
             "end.",
             "test.pas",
@@ -117,11 +124,37 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync(
+        var result = await BuildAsync(builder, 
             "begin\n// begin end\n",
             "end.",
             "test.pas",
             CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task BuildPromptAsync_DoesNotReturnNull_WhenSuffixContainsIdentifier()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
+        var builder = CreateBuilder(handler, out var client);
+        using var _ = client;
+
+        // prefix — только ключевые слова, но в суффиксе есть идентификатор
+        var result = await BuildAsync(builder, "begin\n", "x := 1;\nend.", "test.pas", CancellationToken.None);
+
+        Assert.NotNull(result);
+    }
+
+    [Fact]
+    public async Task BuildPromptAsync_ReturnsNull_WhenKeywordIsSplitBetweenPrefixAndSuffix()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
+        var builder = CreateBuilder(handler, out var client);
+        using var _ = client;
+
+        // "beg" + "in" = "begin", остальное — ключевые слова и пунктуация
+        var result = await BuildAsync(builder, "beg", "in\nend.", "test.pas", CancellationToken.None);
 
         Assert.Null(result);
     }
@@ -133,7 +166,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync("begin\n  x := 1;\n", "end.", "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, "begin\n  x := 1;\n", "end.", "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
     }
@@ -145,19 +178,85 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync("begin\n  'begin end'\n", "end.", "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, "begin\n  'begin end'\n", "end.", "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
     }
 
     [Fact]
-    public async Task BuildPromptAsync_DoesNotApplySkeletonCheck_WhenFileNameIsNotSet()
+    public async Task BuildPromptAsync_ReturnsNull_WhenCaretIsInsideLineComment()
     {
         var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
+        using var commentLanguage = new RegisteredLanguageScope(
+            new FakeLanguage(
+                ".cmt",
+                new[] { "begin", "end" },
+                getLexicalContent: (text, offset) => LexicalContent.LineComment));
 
-        var result = await builder.BuildPromptAsync("begin\n", "end.", null, CancellationToken.None);
+        var result = await BuildAsync(builder, 
+            "begin\n  x := 1; // комментарий",
+            "\nend.",
+            "test.cmt",
+            CancellationToken.None);
+
+        Assert.Null(result);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task BuildPromptAsync_ReturnsNull_WhenCaretIsInsideBlockComment()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
+        var builder = CreateBuilder(handler, out var client);
+        using var _ = client;
+        using var commentLanguage = new RegisteredLanguageScope(
+            new FakeLanguage(
+                ".cmt",
+                new[] { "begin", "end" },
+                getLexicalContent: (_, _) => LexicalContent.BlockComment));
+
+        var result = await BuildAsync(builder, "begin\n{ x := 1;", "\nend.", "test.cmt", CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task BuildPromptAsync_ReturnsNull_WhenCaretIsInsideStringLiteral()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
+        var builder = CreateBuilder(handler, out var client);
+        using var _ = client;
+        using var stringLanguage = new RegisteredLanguageScope(
+            new FakeLanguage(
+                ".str",
+                new[] { "begin", "end" },
+                getLexicalContent: (_, _) => LexicalContent.StringLiteral));
+
+        var result = await BuildAsync(builder, 
+            "begin\n  writeln('abc",
+            "');\nend.",
+            "test.str",
+            CancellationToken.None);
+
+        Assert.Null(result);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(LexicalContent.Code)]
+    [InlineData(LexicalContent.Directive)]
+    public async Task BuildPromptAsync_DoesNotReturnNull_WhenCaretIsInCodeOrDirective(LexicalContent content)
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP is not expected"));
+        var builder = CreateBuilder(handler, out var client);
+        using var _ = client;
+        using var lexLanguage = new RegisteredLanguageScope(
+            new FakeLanguage(".lex", new[] { "begin", "end" }, getLexicalContent: (_, _) => content));
+
+        var result = await BuildAsync(builder, "begin\n  x := 1;", "\nend.", "test.lex", CancellationToken.None);
+
         Assert.NotNull(result);
     }
 
@@ -171,7 +270,7 @@ public class PromptBuilderTests : IDisposable
         var prefix = "program p;   \n\n   \nbegin  \n  x := 1;  ";
         var suffix = "  end.  ;   \n\n  z := 0;   ";
 
-        var result = await builder.BuildPromptAsync(prefix, suffix, "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, prefix, suffix, "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         // Пустые строки и хвостовые пробелы вычищены, последняя строка префикса
@@ -188,7 +287,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync(
+        var result = await BuildAsync(builder, 
             "begin\r\n  x := 1;  \r\n  y := 2;\r",
             "\r\nend.",
             "test.pas",
@@ -207,7 +306,7 @@ public class PromptBuilderTests : IDisposable
         var builder = CreateBuilder(handler, out var client);
         using var _ = client;
 
-        var result = await builder.BuildPromptAsync(
+        var result = await BuildAsync(builder, 
             "\n\n   program p;\nbegin\nend.",
             "  end.   \n\n\n",
             "test.pas",
@@ -228,7 +327,7 @@ public class PromptBuilderTests : IDisposable
         var prefix = new string('a', 200);
         var suffix = new string('b', CharBudget - 200);
 
-        var result = await builder.BuildPromptAsync(prefix, suffix, "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, prefix, suffix, "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal(prefix, result!.Prefix);
@@ -249,7 +348,7 @@ public class PromptBuilderTests : IDisposable
         var prefix = new string('a', 300);
         var suffix = new string('b', 200); // 500 символов > 448, но токенов всего 5 + 5
 
-        var result = await builder.BuildPromptAsync(prefix, suffix, "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, prefix, suffix, "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal(prefix, result!.Prefix);
@@ -268,7 +367,7 @@ public class PromptBuilderTests : IDisposable
         var prefix = new string('a', 400);
         var suffix = new string('b', 300);
 
-        var result = await builder.BuildPromptAsync(prefix, suffix, "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, prefix, suffix, "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal(new string('a', PrefixBudgetWhenCut), result!.Prefix);
@@ -300,7 +399,7 @@ public class PromptBuilderTests : IDisposable
         var prefix = new string('a', 400);
         var suffix = new string('b', 300);
 
-        var result = await builder.BuildPromptAsync(prefix, suffix, "test.pas", CancellationToken.None);
+        var result = await BuildAsync(builder, prefix, suffix, "test.pas", CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal(prefix, result!.Prefix);
@@ -317,6 +416,6 @@ public class PromptBuilderTests : IDisposable
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            builder.BuildPromptAsync(new string('a', 400), new string('b', 300), "test.pas", cts.Token));
+            BuildAsync(builder, new string('a', 400), new string('b', 300), "test.pas", cts.Token));
     }
 }

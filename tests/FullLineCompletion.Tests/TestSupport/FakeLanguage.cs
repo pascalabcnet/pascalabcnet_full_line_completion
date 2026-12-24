@@ -1,6 +1,7 @@
 using Languages.Facade;
 using PascalABCCompiler.Contracts.CodeCompletion;
 using PascalABCCompiler.Contracts.Languages;
+using System.Reflection;
 using PascalABCCompiler.Contracts.Parsers;
 using PascalABCCompiler.SyntaxTreeConverters;
 using PascalABCCompiler.TreeConverter;
@@ -35,16 +36,19 @@ internal sealed class FakeLanguage : ILanguage
         string extension,
         IEnumerable<string> keywords,
         bool caseSensitive = false,
-        string commentSymbol = "//")
+        string commentSymbol = "//",
+        Func<string, int, LexicalContent>? getLexicalContent = null)
     {
         information = new FakeLanguageInformation(extension, keywords, caseSensitive, commentSymbol);
+        LanguageIntellisenseSupport = FakeIntellisenseSupport.Create(
+            getLexicalContent ?? ((_, _) => LexicalContent.Code));
     }
 
     public string Name => information.Name;
     public string Version => information.Version;
     public string Copyright => information.Copyright;
     public ILanguageInformation LanguageInformation => information;
-    public ILanguageIntellisenseSupport LanguageIntellisenseSupport => null!;
+    public ILanguageIntellisenseSupport LanguageIntellisenseSupport { get; }
     public IParser Parser => null!;
     public IDocParser DocParser => null!;
     public IEnumerable<ISyntaxTreeConverter> SyntaxTreeConverters => Array.Empty<ISyntaxTreeConverter>();
@@ -59,6 +63,28 @@ internal sealed class FakeLanguage : ILanguage
 
     public void SetSyntaxTreeToSemanticTreeConverter()
     {
+    }
+}
+
+public class FakeIntellisenseSupport : DispatchProxy
+{
+    private Func<string, int, LexicalContent> getLexicalContent = (_, _) => LexicalContent.Code;
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod?.Name == nameof(ILanguageIntellisenseSupport.GetLexicalContent))
+            return getLexicalContent((string)args![0]!, (int)args[1]!);
+
+        return targetMethod?.ReturnType.IsValueType == true
+            ? Activator.CreateInstance(targetMethod.ReturnType)
+            : null;
+    }
+
+    public static ILanguageIntellisenseSupport Create(Func<string, int, LexicalContent> handler)
+    {
+        var proxy = DispatchProxy.Create<ILanguageIntellisenseSupport, FakeIntellisenseSupport>();
+        ((FakeIntellisenseSupport)(object)proxy).getLexicalContent = handler;
+        return proxy;
     }
 }
 
