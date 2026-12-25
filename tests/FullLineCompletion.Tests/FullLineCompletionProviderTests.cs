@@ -17,8 +17,21 @@ public class FullLineCompletionProviderTests : IDisposable
 
     public void Dispose() => language.Dispose();
 
-    private static CodeCompletionContext ContextAt(string fullText, int caretOffset) =>
-        new("test.pas", fullText, caretOffset, 0, caretOffset);
+    private static CodeCompletionContext ContextAt(string fullText, int caretOffset)
+    {
+        int line = 0;
+        int lineStart = 0;
+        for (int i = 0; i < caretOffset; i++)
+        {
+            if (fullText[i] == '\n')
+            {
+                line++;
+                lineStart = i + 1;
+            }
+        }
+
+        return new("test.pas", fullText, caretOffset, line, caretOffset - lineStart);
+    }
 
     private static (int Status, string Body) DefaultHandler(StubRequest request) =>
         request.Path switch
@@ -68,7 +81,9 @@ public class FullLineCompletionProviderTests : IDisposable
             "<|fim_prefix|>begin\n  x := 1;\n  <|fim_suffix|>\nend.<|fim_middle|>",
             document.RootElement.GetProperty("prompt").GetString());
         Assert.Equal(32, document.RootElement.GetProperty("max_tokens").GetInt32());
-        Assert.Equal(0, document.RootElement.GetProperty("temperature").GetDouble());
+        Assert.Equal(FullLineCompletionProvider.TEMPERATURE_PARAM, document.RootElement.GetProperty("temperature").GetDouble(), precision: 5);
+        Assert.Equal(FullLineCompletionProvider.CANDIDATES_TO_GENERATE, document.RootElement.GetProperty("n").GetInt32());
+        Assert.Equal(1, document.RootElement.GetProperty("logprobs").GetInt32());
         Assert.True(document.RootElement.GetProperty("parse_special").GetBoolean());
         var stop = document.RootElement.GetProperty("stop").EnumerateArray().Select(e => e.GetString()).ToArray();
         Assert.Contains("\r", stop);
@@ -239,19 +254,143 @@ public class FullLineCompletionProviderTests : IDisposable
         using var manager = LlamaServerManager.StartNew();
         var provider = new FullLineCompletionProvider(manager);
 
-        var prefix = new string('a', 500);
-        var suffix = new string('b', 100);
+        var prefix = "begin\n//" + new string('a', 490) + "\n  ";
+        var suffix = "\nend.";
         var result = await provider.GetCompletionAsync(
             ContextAt(prefix + suffix, prefix.Length), CancellationToken.None);
 
         Assert.Equal("  y := x + 1;", result);
         var prompt = Assert.Single(completions);
-        var expectedPrefix = new string('a', 313); // 448 * 0.7
-        var expectedSuffix = new string('b', 100); // 100 <= 134, суффикс не режется
+        var expectedPrefix = new string('a', 310) + "\n  "; // последние 313 символов очищенного префикса
+        var expectedSuffix = "\nend."; // 5 <= 134, суффикс не режется
         Assert.Equal(
             "<|fim_prefix|>" + expectedPrefix + "<|fim_suffix|>" + expectedSuffix + "<|fim_middle|>",
             prompt);
         Assert.Equal(2, server.Requests.Count(r => r.Path == "/tokenize"));
         Assert.Equal(2, server.Requests.Count(r => r.Path == "/detokenize"));
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_SelectsHighestProbabilityCandidatePassingSyntaxFilter()
+    {
+        const string candidatesBody = """
+            {"choices":[
+              {"text":"y := ;","index":0,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.2}]}},
+              {"text":"y := 2;","index":1,"finish_reason":"stop","logprobs":{"content":[{"logprob":-1.0}]}},
+              {"text":"z := 2;","index":2,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.5}]}}
+            ]}
+            """;
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(_ => (200, candidatesBody));
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "begin\n  x := 1;\n  ";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + "\nend.", prefix.Length), CancellationToken.None);
+
+        // Вариант с максимальной вероятностью синтаксически битый,
+        // из оставшихся самый вероятный — z := 2;, а не следующий по индексу.
+        Assert.Equal("z := 2;", result);
+    }
+
+    [Fact]
+    public void OrderCandidatesByProbability_SortsAndDeduplicatesText()
+    {
+        var candidates = new[]
+        {
+            new CompletionCandidate("same", -1.0, 2),
+            new CompletionCandidate("same", -0.5, 1),
+            new CompletionCandidate("other", null, 0),
+            new CompletionCandidate("same", -0.5, 3)
+        };
+
+        var ordered = FullLineCompletionProvider.OrderCandidatesByProbability(candidates);
+
+        Assert.Equal(new[] { "same", "other" }, ordered.Select(c => c.Text));
+        Assert.Equal(-0.5, ordered[0].LogProbability);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_ReturnsEmpty_WhenNoCandidatePassesSyntaxFilter()
+    {
+        const string candidatesBody = """
+            {"choices":[
+              {"text":"y := ;","index":0,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.1}]}},
+              {"text":"if x then begin","index":1,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.2}]}}
+            ]}
+            """;
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(_ => (200, candidatesBody));
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "begin\n  x := 1;\n  ";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + "\nend.", prefix.Length), CancellationToken.None);
+
+        Assert.Equal(string.Empty, result);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_TrimsDuplicatedSuffixFromCompletion()
+    {
+        const string candidatesBody = """
+            {"choices":[{"text":"x=0 then","index":0,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.1}]}}]}
+            """;
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(_ => (200, candidatesBody));
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "program P;\nvar x: integer;\nbegin\n  if ";
+        const string suffix = " then\n    writeln('ok');\nend.";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + suffix, prefix.Length), CancellationToken.None);
+
+        Assert.Equal("x=0", result);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_FallsBackToUntrimmed_WhenTrimmingBreaksSyntax()
+    {
+        const string candidatesBody = """
+            {"choices":[{"text":"Sin(x)","index":0,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.1}]}}]}
+            """;
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(_ => (200, candidatesBody));
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "program P;\nbegin\n  writeln(";
+        const string suffix = ");\nend.";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + suffix, prefix.Length), CancellationToken.None);
+
+        Assert.Equal("Sin(x)", result);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_TrimsDuplicatedVarTypeBeforeFilter()
+    {
+        const string candidatesBody = """
+            {"choices":[{"text":"a,b: integer;","index":0,"finish_reason":"stop","logprobs":{"content":[{"logprob":-0.1}]}}]}
+            """;
+        using var env = new EnvironmentScope();
+        using var server = new StubLlamaServer(_ => (200, candidatesBody));
+        env.Set(LlamaServerManager.UrlEnvironmentVariable, server.BaseUrl);
+        using var manager = LlamaServerManager.StartNew();
+        var provider = new FullLineCompletionProvider(manager);
+
+        const string prefix = "program P;\nvar ";
+        const string suffix = ": integer;\nbegin\nend.";
+        var result = await provider.GetCompletionAsync(
+            ContextAt(prefix + suffix, prefix.Length), CancellationToken.None);
+
+        Assert.Equal("a,b", result);
     }
 }

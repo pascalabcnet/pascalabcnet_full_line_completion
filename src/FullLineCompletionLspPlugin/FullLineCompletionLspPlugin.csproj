@@ -6,10 +6,17 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>FullLineCompletionLspPlugin</AssemblyName>
     <RootNamespace>FullLineCompletionLspPlugin</RootNamespace>
+    <!-- Плагин деплоится отдельно от сервера: в его bin должны попасть
+         PascalABCNet.TreeSitter.dll и нативные библиотеки из runtimes/ -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="FullLineCompletion.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PascalABCNet.TreeSitter" Version="0.0.1" />
   </ItemGroup>
 
   <ItemGroup>

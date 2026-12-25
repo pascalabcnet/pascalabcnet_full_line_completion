@@ -20,33 +20,42 @@ namespace FullLineCompletionLspPlugin
         private class LRUCache
         {
             private const int CacheCapacity = 32;
-            private readonly Dictionary<(int, string), int[]> cache = new Dictionary<(int, string), int[]>();
-            private readonly LinkedList<string> lru = new LinkedList<string>();
+            private readonly Dictionary<(int, string), int[]> cache = new();
+            private readonly LinkedList<string> lru = new();
+            
+            // Токенайзер общий для параллельных запросов completion.
+            private readonly object syncRoot = new();
 
             public bool TryGetValue(string key, out int[]? value)
             {
-                if (cache.TryGetValue((key.Length, key), out var cached))
+                lock (syncRoot)
                 {
-                    lru.Remove(key);
-                    lru.AddFirst(key);
-                    value = cached;
-                    return true;
+                    if (cache.TryGetValue((key.Length, key), out var cached))
+                    {
+                        lru.Remove(key);
+                        lru.AddFirst(key);
+                        value = cached;
+                        return true;
+                    }
+                    value = null;
+                    return false;
                 }
-                value = null;
-                return false;
             }
 
             public int[] this[string key]
             {
                 set
                 {
-                    cache[(key.Length, key)] = value;
-                    lru.AddFirst(key);
-                    if (lru.Count > CacheCapacity)
+                    lock (syncRoot)
                     {
-                        var last = lru.Last!.Value;
-                        lru.RemoveLast();
-                        cache.Remove((last.Length, last));
+                        cache[(key.Length, key)] = value;
+                        lru.AddFirst(key);
+                        if (lru.Count > CacheCapacity)
+                        {
+                            var last = lru.Last!.Value;
+                            lru.RemoveLast();
+                            cache.Remove((last.Length, last));
+                        }
                     }
                 }
             }

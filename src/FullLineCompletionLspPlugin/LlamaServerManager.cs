@@ -397,10 +397,12 @@ namespace FullLineCompletionLspPlugin
 
         /// <summary>
         /// Аргументы llama-server для однострочного дополнения: маленький контекст,
-        /// один слот, фиксированные потоки. Тюнинг принадлежит плагину (обновляется
-        /// вместе с dll), из конфига берутся только пути, порт подставляется
-        /// свободный. -ngl 99 и --flash-attn на CPU-сборках игнорируются или
-        /// отключаются сами — команда работает на любом устройстве.
+        /// по слоту на каждый вариант-кандидат (llama-server не принимает n больше
+        /// числа слотов; --no-kv-unified явно фиксирует раздельный KV-кэш на слот),
+        /// фиксированные потоки. Тюнинг принадлежит плагину
+        /// (обновляется вместе с dll), из конфига берутся только пути, порт
+        /// подставляется свободный. -ngl 99 и --flash-attn на CPU-сборках
+        /// игнорируются или отключаются сами — команда работает на любом устройстве.
         /// </summary>
         internal static string[] BuildServerArguments(SetupConfig config, int port)
         {
@@ -412,8 +414,12 @@ namespace FullLineCompletionLspPlugin
                 "--model", config.ModelPath,
                 "--host", "127.0.0.1",
                 "--port", port.ToString(),
-                "--parallel", "1",
-                "--ctx-size", "768",
+                "--parallel", FullLineCompletionProvider.CANDIDATES_TO_GENERATE.ToString(),
+                "--ctx-size", (768 * FullLineCompletionProvider.CANDIDATES_TO_GENERATE).ToString(),
+                "--no-kv-unified",
+                // Кэш промптов в RAM: дефолтные 8192 МиБ растут на каждый уникальный
+                // запрос; для меняющихся FIM-промптов достаточно небольшого лимита.
+                "--cache-ram", "64",
                 "--threads", "4",
                 "--threads-batch", "6",
                 "--flash-attn", "on",

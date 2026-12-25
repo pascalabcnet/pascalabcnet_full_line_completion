@@ -53,8 +53,12 @@ ubuntu-latest, windows-latest и macos-latest при push и pull request.
 
 ## Установка LSP-плагина
 
-Скопировать `FullLineCompletionLspPlugin.dll` в каталог плагинов LSP-сервера
-(каталог передается серверу аргументом --plugins-dir на старте)
+Скопировать в каталог плагинов LSP-сервера (передается серверу аргументом
+`--plugins-dir` на старте) содержимое выходного каталога плагина:
+`FullLineCompletionLspPlugin.dll`, `PascalABCNet.TreeSitter.dll` и
+`runtimes/<rid>/native/` (нативный парсер tree-sitter для фильтрации
+синтаксиса предложений; без него плагин работает без фильтра). Сборки
+контрактов копировать не нужно — они берутся у сервера.
 
 Сервер загружает сборки `*LspPlugin.dll` при старте и объявляет
 `experimental.inlineCompletionProvider` в initialize. Запросы:
@@ -64,4 +68,7 @@ ubuntu-latest, windows-latest и macos-latest при push и pull request.
 ## Конфигурация LLM
 
 Адрес llama-server задаётся переменной окружения `PABC_LLM_URL`
-(по умолчанию `http://localhost:8080`).
+(по умолчанию `http://localhost:8080`). Плагин запрашивает несколько
+вариантов дополнения за один запрос (`n = 4`); для внешнего llama-server
+нужен запуск с `--parallel 4`, иначе плагин автоматически повторит запрос
+с одним вариантом.

@@ -12,6 +12,13 @@ public class CompletionClientTests
     private const string CompletionResponse =
         "{\"choices\":[{\"text\":\"  y := x + 1;\",\"finish_reason\":\"stop\"}]}";
 
+    private const string MultiChoiceResponse = """
+        {"choices":[
+          {"text":"y := ;","index":0,"finish_reason":"stop","logprobs":{"content":[{"token":"y","logprob":-0.5},{"token":"","logprob":-0.1}]}},
+          {"text":"y := 2;","index":1,"finish_reason":"stop","logprobs":{"content":[{"token":"y","logprob":-1.0},{"token":"","logprob":-0.2}]}}
+        ]}
+        """;
+
     private static CompletionClient CreateClient(FakeHttpMessageHandler handler, out HttpClient http, string baseUrl = "http://stub")
     {
         http = new HttpClient(handler);
@@ -29,7 +36,7 @@ public class CompletionClientTests
     };
 
     [Fact]
-    public async Task GetCompletionAsync_PostsRequestBodyAndReturnsFirstChoice()
+    public async Task GetCompletionAsync_PostsRequestBodyAndReturnsChoices()
     {
         var handler = new FakeHttpMessageHandler((_, _) => FakeHttpMessageHandler.Json(CompletionResponse));
         var client = CreateClient(handler, out var http);
@@ -37,7 +44,9 @@ public class CompletionClientTests
 
         var result = await client.GetCompletionAsync(SampleRequest(), CancellationToken.None);
 
-        Assert.Equal("  y := x + 1;", result);
+        var candidate = Assert.Single(result);
+        Assert.Equal("  y := x + 1;", candidate.Text);
+        Assert.Null(candidate.LogProbability);
         var request = Assert.Single(handler.Requests);
         Assert.Equal("POST", request.Method);
         Assert.Equal("http://stub/v1/completions", request.Url);
@@ -51,6 +60,70 @@ public class CompletionClientTests
         var stop = root.GetProperty("stop").EnumerateArray().Select(e => e.GetString()).ToArray();
         Assert.Equal(new[] { "\r", "\n" }, stop);
         Assert.False(root.TryGetProperty("logit_bias", out _));
+        Assert.False(root.TryGetProperty("logprobs", out _));
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_ParsesAllChoicesWithLogprobs()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => FakeHttpMessageHandler.Json(MultiChoiceResponse));
+        var client = CreateClient(handler, out var http);
+        using var httpScope = http;
+
+        var result = await client.GetCompletionAsync(SampleRequest(), CancellationToken.None);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal("y := ;", result[0].Text);
+        Assert.Equal(-0.6, result[0].LogProbability!.Value, precision: 5);
+        Assert.Equal(0, result[0].Index);
+        Assert.Equal("y := 2;", result[1].Text);
+        Assert.Equal(-1.2, result[1].LogProbability!.Value, precision: 5);
+        Assert.Equal(1, result[1].Index);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_ParsesLegacyTokenLogprobsArray()
+    {
+        const string legacy = """
+            {"choices":[{"text":"abc","logprobs":{"tokens":["a","b","c"],"token_logprobs":[-0.1,-0.2,null]}}]}
+            """;
+        var handler = new FakeHttpMessageHandler((_, _) => FakeHttpMessageHandler.Json(legacy));
+        var client = CreateClient(handler, out var http);
+        using var httpScope = http;
+
+        var result = await client.GetCompletionAsync(SampleRequest(), CancellationToken.None);
+
+        var candidate = Assert.Single(result);
+        Assert.Equal("abc", candidate.Text);
+        Assert.Equal(-0.3, candidate.LogProbability!.Value, precision: 5);
+    }
+
+    [Fact]
+    public async Task GetCompletionAsync_RetriesWithSingleCandidate_WhenServerRejectsMultipleChoices()
+    {
+        var requestedCounts = new List<int>();
+        var handler = new FakeHttpMessageHandler((_, body) =>
+        {
+            using var document = JsonDocument.Parse(body);
+            int n = document.RootElement.GetProperty("n").GetInt32();
+            requestedCounts.Add(n);
+            return n > 1
+                ? FakeHttpMessageHandler.Json("{\"error\":{\"message\":\"n too large\"}}", HttpStatusCode.BadRequest)
+                : FakeHttpMessageHandler.Json(CompletionResponse);
+        });
+        var client = CreateClient(handler, out var http);
+        using var httpScope = http;
+        var request = SampleRequest();
+        request.N = 4;
+        request.Logprobs = 1;
+
+        var result = await client.GetCompletionAsync(request, CancellationToken.None);
+
+        var candidate = Assert.Single(result);
+        Assert.Equal("  y := x + 1;", candidate.Text);
+        Assert.Equal(new[] { 4, 1 }, requestedCounts);
+        using var retryDocument = JsonDocument.Parse(handler.Requests[1].Body);
+        Assert.Equal(1, retryDocument.RootElement.GetProperty("logprobs").GetInt32());
     }
 
     [Fact]
@@ -90,7 +163,7 @@ public class CompletionClientTests
         var client = CreateClient(handler, out var http);
         using var httpScope = http;
 
-        Assert.Equal(string.Empty, await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
+        Assert.Empty(await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
     }
 
     [Fact]
@@ -100,7 +173,7 @@ public class CompletionClientTests
         var client = CreateClient(handler, out var http);
         using var httpScope = http;
 
-        Assert.Equal(string.Empty, await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
+        Assert.Empty(await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
     }
 
     [Fact]
@@ -110,7 +183,7 @@ public class CompletionClientTests
         var client = CreateClient(handler, out var http);
         using var httpScope = http;
 
-        Assert.Equal(string.Empty, await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
+        Assert.Empty(await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
     }
 
     [Fact]
@@ -120,7 +193,7 @@ public class CompletionClientTests
         var client = CreateClient(handler, out var http);
         using var httpScope = http;
 
-        Assert.Equal(string.Empty, await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
+        Assert.Empty(await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
     }
 
     [Fact]
@@ -130,6 +203,7 @@ public class CompletionClientTests
         var client = CreateClient(handler, out var http);
         using var httpScope = http;
 
-        Assert.Equal("abc", await client.GetCompletionAsync(SampleRequest(), CancellationToken.None));
+        var result = await client.GetCompletionAsync(SampleRequest(), CancellationToken.None);
+        Assert.Equal("abc", Assert.Single(result).Text);
     }
 }

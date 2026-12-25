@@ -1,8 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Net.Http;
-using System;
-using System.Threading;
-using System.Threading.Tasks;
 using PascalABCCompiler.Contracts.CodeCompletion;
 
 namespace FullLineCompletionLspPlugin
@@ -18,7 +14,10 @@ namespace FullLineCompletionLspPlugin
         private string? currentBaseUrl;
 
         private const int MAX_TOKENS_TO_GENERATE = 32;
-        private const float TEMPERATURE_PARAM = 0.0f;
+        // Несколько вариантов за один запрос: температура должна быть > 0,
+        // иначе при n > 1 модель вернёт одинаковые жадные продолжения.
+        internal const int CANDIDATES_TO_GENERATE = 4;
+        internal const float TEMPERATURE_PARAM = 0.2f;
         private const float MIN_TOKEN_PROBABILITY_DYN_THRESHOLD = 0.1f;
         private const int SERVER_RESPONSE_AWAIT_TIMEOUT = 5;
 
@@ -85,14 +84,75 @@ namespace FullLineCompletionLspPlugin
                     },
                     Temperature = TEMPERATURE_PARAM,
                     MinP = MIN_TOKEN_PROBABILITY_DYN_THRESHOLD,
+                    N = CANDIDATES_TO_GENERATE,
+                    Logprobs = 1,
                     ParseSpecial = true
                 };
 
-                var completedCode = await completionClient!.GetCompletionAsync(requestBody, cancellationToken);
+                var candidates = await completionClient!.GetCompletionAsync(requestBody, cancellationToken);
+                if (candidates.Count == 0)
+                    return string.Empty;
 
-                return completedCode;
+                // Самый вероятный вариант — первый; если он не проходит
+                // фильтр синтаксиса, берём следующий по вероятности.
+                // Одинаковые тексты схлопываем
+                // до одного — самого вероятного, чтобы не парсить их повторно.
+                var ordered = OrderCandidatesByProbability(candidates);
+
+                try
+                {
+                    // Разбор baseline и кандидатов синхронный и нативно не отменяется:
+                    // для уже отменённого запроса не начинаем его вовсе.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    
+                    using var filter = new SyntaxCompletionFilter(
+                        context.FullText, context.CaretOffset, context.Line, context.Column);
+
+                    // Суффикс после курсора нужен, чтобы отрезать у кандидата
+                    // хвост, дублирующий уже готовый текст (см. SuffixOverlapTrimmer).
+                    ReadOnlySpan<char> suffix = context.FullText.AsSpan(context.CaretOffset);
+
+                    foreach (var candidate in ordered)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        string text = candidate.Text;
+                        if (string.IsNullOrEmpty(text))
+                            return text;
+
+                        string trimmed = SuffixOverlapTrimmer.Trim(text, suffix);
+                        if (trimmed.Length == 0)
+                        {
+                            // Кандидат целиком повторяет начало суффикса — вставлять нечего.
+                            continue;
+                        }
+
+                        if (filter.IsAcceptable(trimmed))
+                            return trimmed;
+
+                        // Обрезка могла отрезать не дубль, а нужный символ:
+                        // например, completion `Sin(x)` перед суффиксом `);`
+                        // даёт корректное `writeln(Sin(x));`, а обрезанное
+                        // `Sin(x` ломает скобки. Тогда пробуем исходный вариант.
+                        if (trimmed.Length != text.Length && filter.IsAcceptable(text))
+                            return text;
+                    }
+
+                    return string.Empty;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[fullline] syntax filter failed: {ex}");
+                    // Парсер недоступен или упал — не ломаем дополнение,
+                    // отдаём самый вероятный вариант без фильтра.
+                    return ordered[0].Text;
+                }
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
                 // Запрос был отменен
                 throw;
@@ -102,6 +162,16 @@ namespace FullLineCompletionLspPlugin
                 // Локальный сервер упал или не запущен — пока молча пропускаем
                 return string.Empty;
             }
+        }
+
+        internal static List<CompletionCandidate> OrderCandidatesByProbability(
+            IReadOnlyList<CompletionCandidate> candidates)
+        {
+            return candidates
+                .OrderByDescending(candidate => candidate.LogProbability ?? double.NegativeInfinity)
+                .ThenBy(candidate => candidate.Index)
+                .DistinctBy(candidate => candidate.Text)
+                .ToList();
         }
     }
 
@@ -124,6 +194,13 @@ namespace FullLineCompletionLspPlugin
 
         [JsonPropertyName("parse_special")]
         public bool ParseSpecial { get; set; }
+
+        [JsonPropertyName("n")]
+        public int N { get; set; } = 1;
+
+        [JsonPropertyName("logprobs")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Logprobs { get; set; }
 
         [JsonPropertyName("logit_bias")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
