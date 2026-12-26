@@ -407,7 +407,7 @@ namespace FullLineCompletionLspPlugin
         internal static string[] BuildServerArguments(SetupConfig config, int port)
         {
             if (string.IsNullOrEmpty(config.ModelPath))
-                return ApplyPort(config.ServerArgs ?? Array.Empty<string>(), port);
+                return new[] { "--host", "127.0.0.1", "--port", port.ToString() };
 
             return new[]
             {
@@ -425,21 +425,6 @@ namespace FullLineCompletionLspPlugin
                 "--flash-attn", "on",
                 "-ngl", "99"
             };
-        }
-
-        /// <summary>Подменяет --port в аргументах из конфига на свободный порт.</summary>
-        internal static string[] ApplyPort(IReadOnlyList<string> serverArgs, int port)
-        {
-            var arguments = serverArgs.ToList();
-            var portIndex = arguments.FindIndex(argument => argument == "--port");
-            if (portIndex >= 0 && portIndex + 1 < arguments.Count)
-                arguments[portIndex + 1] = port.ToString();
-            else
-            {
-                arguments.Add("--port");
-                arguments.Add(port.ToString());
-            }
-            return arguments.ToArray();
         }
 
         internal static string Quote(string argument) =>
@@ -487,7 +472,6 @@ namespace FullLineCompletionLspPlugin
             public string InstallDir { get; set; } = string.Empty;
             public string ServerPath { get; set; } = string.Empty;
             public string? ModelPath { get; set; }
-            public string[]? ServerArgs { get; set; }
         }
     }
 }

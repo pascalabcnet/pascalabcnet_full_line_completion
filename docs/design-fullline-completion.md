@@ -29,7 +29,9 @@
     %LOCALAPPDATA%\PascalABC.NET\
       llama.cpp\          llama-server.exe, *.dll ggml, модель.gguf,
                           fullline-setup.json, llama-server-state.json
-      LspPlugins\         FullLineCompletionLspPlugin.dll
+      LspPlugins\         общий корень для плагинов LSP-сервера
+        FullLineCompletion\   FullLineCompletionLspPlugin.dll, deps.json,
+                              PascalABCNet.TreeSitter.dll, runtimes\<rid>\native\
 
 Решения и почему:
 
@@ -45,7 +47,9 @@
 
 Сервер принимает `--plugins-dir <путь>` (можно несколько) и загружает сборки
 `*LspPlugin.dll` при старте. Расширение передаёт `--plugins-dir
-<AppData>\LspPlugins` только когда фича включена.
+<AppData>\LspPlugins\FullLineCompletion` только когда фича включена; файлы
+нашего плагина лежат в отдельной подпапке общего корня `LspPlugins`, чтобы не
+смешиваться с другими плагинами.
 
 ## 5. Управление llama-server (плагин)
 
@@ -77,8 +81,10 @@
 Установка (первое включение или явная команда):
 
 1. Модальный диалог согласия.
-2. Деплой dll из бандла VSIX в `AppData\LspPlugins` (с ретраями: Windows мгновение
-   держит файл после остановки сервера).
+2. Деплой файлов плагина из бандла VSIX в
+   `AppData\LspPlugins\FullLineCompletion` (с ретраями: Windows мгновение
+   держит файл после остановки сервера), затем запись маркера
+   `.bundle-manifest.json`.
 3. Setup: прогресс-бар VS Code на NDJSON-событиях (`--progress json`), скачивание
    llama.cpp и модели. Модель — атомарно (`.partial` → rename), с проверкой
    sha256/размера; повторная установка не перекачивает имеющуюся.
@@ -93,9 +99,10 @@ IntelliSense.
 
 - **dll плагина** — bundle-модель: dll лежит в VSIX (`fullline/`, собирается
   `scripts/import-fullline-plugin.ps1` из соседней репы или из клона по пину
-  `scripts/fullline-plugin.ref` = тег репы плагина). При каждом
-  старте (фича включена) dll перекладывается в `AppData\LspPlugins` — обновление
-  расширения не требует переустановки.
+  `scripts/fullline-plugin.ref` = тег репы плагина). При старте (фича включена)
+  расширение сверяет `.bundle-manifest.json` и при необходимости перекладывает
+  файлы в `AppData\LspPlugins\FullLineCompletion` — обновление расширения не
+  требует переустановки.
 - **Модель** — версионируется коммитом репозитория HF (revision = SHA коммита);
   манифест `fullline-model.json` описывает url/revision/размер/sha256. Рекомендуемый
   url/revision — константы релиза в `src/fullline.ts` (не настройки пользователя;
@@ -115,8 +122,9 @@ VSIX; ставятся при изменении поведения dll/setup и
 
 - **«Удалить компоненты»** (палитра): сначала останавливает LSP-сервер (иначе
   dll и llama-server.exe залочены — EPERM), ждёт реального выхода процесса,
-  удаляет `llama.cpp` и `LspPlugins` с ретраями. Диалог предупреждает, что
-  каталог общий для всех хостов.
+  удаляет `llama.cpp` и нашу подпапку `LspPlugins\FullLineCompletion` с ретраями
+  (общий корень `LspPlugins` удаляется, только если опустел). Диалог
+  предупреждает, что каталог общий для всех хостов.
 - **Удаление расширения** (UI VS Code): hook `vscode:uninstall` (`uninstall.js`)
   сносит те же каталоги при первом старте VS Code после удаления. Ограничение
   платформы: hook срабатывает только на UI-удаление и только после перезапуска;

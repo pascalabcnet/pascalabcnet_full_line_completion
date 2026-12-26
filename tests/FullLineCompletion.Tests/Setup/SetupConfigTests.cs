@@ -45,8 +45,7 @@ public class SetupConfigTests
             ModelUrl = "https://example.test/model.gguf",
             ModelRevision = "rev-1",
             ModelSizeBytes = 123456789,
-            ModelSha256 = "abc123",
-            ServerArgs = new[] { "--host", "127.0.0.1", "--port", "8080" }
+            ModelSha256 = "abc123"
         };
         File.WriteAllText(path, JsonSerializer.Serialize(config));
 
@@ -66,7 +65,6 @@ public class SetupConfigTests
         Assert.Equal("rev-1", read.ModelRevision);
         Assert.Equal(123456789, read.ModelSizeBytes);
         Assert.Equal("abc123", read.ModelSha256);
-        Assert.Equal(new[] { "--host", "127.0.0.1", "--port", "8080" }, read.ServerArgs);
     }
 
     [Fact]
@@ -80,8 +78,7 @@ public class SetupConfigTests
         {
             InstallDir = dir.Path,
             ServerPath = "/install/llama-server",
-            ModelPath = "/install/model.gguf",
-            ServerArgs = new[] { "--host", "127.0.0.1", "--port", "8080" }
+            ModelPath = "/install/model.gguf"
         };
         File.WriteAllText(path, JsonSerializer.Serialize(config));
 
@@ -92,6 +89,5 @@ public class SetupConfigTests
         Assert.Equal(dir.Path, pluginConfig!.InstallDir);
         Assert.Equal("/install/llama-server", pluginConfig.ServerPath);
         Assert.Equal("/install/model.gguf", pluginConfig.ModelPath);
-        Assert.Equal(new[] { "--host", "127.0.0.1", "--port", "8080" }, pluginConfig.ServerArgs);
     }
 }

@@ -196,12 +196,7 @@ static async Task<int> RunAsync(Options options)
         ModelUrl = modelUrl,
         ModelRevision = options.ModelRevision,
         ModelSizeBytes = modelSizeBytes,
-        ModelSha256 = modelSha256,
-        ServerArgs = modelPath is null
-            ? new[] { "--host", "127.0.0.1", "--port", "8080" }
-            : new[] { "--model", Path.GetFullPath(modelPath), "--host", "127.0.0.1", "--port", "8080",
-                      "--parallel", "1", "--ctx-size", "768", "--threads", "4",
-                      "--threads-batch", "6", "--flash-attn", "on", "-ngl", "99" }
+        ModelSha256 = modelSha256
     };
     var configTmpPath = configPath + ".partial";
     await File.WriteAllTextAsync(configTmpPath,
@@ -213,7 +208,6 @@ static async Task<int> RunAsync(Options options)
     if (!options.Quiet)
     {
         Console.WriteLine($"Done. Config written to {configPath}");
-        Console.WriteLine($"Start the server with: \"{config.ServerPath}\" {string.Join(' ', config.ServerArgs)}");
     }
     return 0;
 }
@@ -408,7 +402,6 @@ sealed class SetupConfig
     public string? ModelRevision { get; set; }
     public long? ModelSizeBytes { get; set; }
     public string? ModelSha256 { get; set; }
-    public string[] ServerArgs { get; set; } = Array.Empty<string>();
 
     public static SetupConfig? TryRead(string configPath)
     {

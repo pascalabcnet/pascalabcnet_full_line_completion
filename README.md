@@ -55,10 +55,11 @@ ubuntu-latest, windows-latest и macos-latest при push и pull request.
 
 Скопировать в каталог плагинов LSP-сервера (передается серверу аргументом
 `--plugins-dir` на старте) содержимое выходного каталога плагина:
-`FullLineCompletionLspPlugin.dll`, `PascalABCNet.TreeSitter.dll` и
-`runtimes/<rid>/native/` (нативный парсер tree-sitter для фильтрации
-синтаксиса предложений; без него плагин работает без фильтра). Сборки
-контрактов копировать не нужно — они берутся у сервера.
+`FullLineCompletionLspPlugin.dll`, `FullLineCompletionLspPlugin.deps.json`
+(нужен `AssemblyDependencyResolver` плагина для поиска TreeSitter),
+`PascalABCNet.TreeSitter.dll` и `runtimes/<rid>/native/` (нативный парсер
+tree-sitter для фильтрации синтаксиса предложений; без него плагин работает
+без фильтра). Сборки контрактов копировать не нужно — они берутся у сервера.
 
 Сервер загружает сборки `*LspPlugin.dll` при старте и объявляет
 `experimental.inlineCompletionProvider` в initialize. Запросы:

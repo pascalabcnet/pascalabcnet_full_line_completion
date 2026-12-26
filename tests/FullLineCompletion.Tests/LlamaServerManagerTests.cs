@@ -101,8 +101,7 @@ public class LlamaServerManagerTests
         {
             InstallDir = dir.Path,
             ServerPath = serverPath,
-            ModelPath = Path.Combine(dir.Path, "model.gguf"),
-            ServerArgs = new[] { "--host", "127.0.0.1", "--port", "8080" }
+            ModelPath = Path.Combine(dir.Path, "model.gguf")
         });
         env.Set(LlamaServerManager.UrlEnvironmentVariable, null);
         env.Set(LlamaServerManager.DirEnvironmentVariable, dir.Path);
@@ -191,13 +190,9 @@ public class LlamaServerManagerTests
     }
 
     [Fact]
-    public void BuildServerArguments_UsesConfigArgsWithFreePort_WhenModelPathIsEmpty()
+    public void BuildServerArguments_UsesHostAndFreePort_WhenModelPathIsEmpty()
     {
-        var config = new LlamaServerManager.SetupConfig
-        {
-            ModelPath = string.Empty,
-            ServerArgs = new[] { "--host", "127.0.0.1", "--port", "8080" }
-        };
+        var config = new LlamaServerManager.SetupConfig { ModelPath = string.Empty };
 
         var args = LlamaServerManager.BuildServerArguments(config, 5555);
 
@@ -205,30 +200,13 @@ public class LlamaServerManagerTests
     }
 
     [Fact]
-    public void BuildServerArguments_OnlyAppendsPort_WhenModelPathAndServerArgsAreEmpty()
+    public void BuildServerArguments_UsesHostAndFreePort_WhenModelPathIsNull()
     {
-        var config = new LlamaServerManager.SetupConfig { ModelPath = null, ServerArgs = null };
+        var config = new LlamaServerManager.SetupConfig { ModelPath = null };
 
         var args = LlamaServerManager.BuildServerArguments(config, 7777);
 
-        Assert.Equal(new[] { "--port", "7777" }, args);
-    }
-
-    [Fact]
-    public void ApplyPort_ReplacesExistingPortAndKeepsOtherArguments()
-    {
-        var args = LlamaServerManager.ApplyPort(
-            new[] { "--model", "m.gguf", "--port", "8080", "--parallel", "1" }, 9999);
-
-        Assert.Equal(new[] { "--model", "m.gguf", "--port", "9999", "--parallel", "1" }, args);
-    }
-
-    [Fact]
-    public void ApplyPort_AppendsPort_WhenPortArgumentIsMissing()
-    {
-        var args = LlamaServerManager.ApplyPort(new[] { "--model", "m.gguf" }, 9999);
-
-        Assert.Equal(new[] { "--model", "m.gguf", "--port", "9999" }, args);
+        Assert.Equal(new[] { "--host", "127.0.0.1", "--port", "7777" }, args);
     }
 
     [Theory]
